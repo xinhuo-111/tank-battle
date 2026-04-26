@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>坦克大战</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(180deg, #101820 0%, #1a2d24 100%);
+      color: #f4f7f1;
+      font-family: "Segoe UI", sans-serif;
+    }
+    .panel {
+      width: min(92vw, 900px);
+      padding: 24px;
+      border-radius: 20px;
+      background: rgba(10, 18, 15, 0.82);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 30px;
+    }
+    .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 15px;
+      color: #d6e5d2;
+    }
+    .controls {
+      margin: 0 0 16px;
+      line-height: 1.7;
+      color: #c3d0bf;
+      font-size: 14px;
+    }
+    .actions {
+      display: flex;
+      gap: 12px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    button {
+      border: none;
+      border-radius: 999px;
+      padding: 10px 18px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      background: #91e66b;
+      color: #14210e;
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+    button:hover { transform: translateY(-1px); }
+    button:active { transform: translateY(1px); }
+    button.secondary {
+      background: #24372b;
+      color: #eef6eb;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .status {
+      margin-bottom: 14px;
+      min-height: 24px;
+      font-size: 16px;
+      color: #ffe8a3;
+      font-weight: 600;
+    }
+    canvas {
+      width: 100%;
+      max-width: 100%;
+      background: #24311f;
+      border-radius: 14px;
+      border: 3px solid #6e8f62;
+      display: block;
+    }
+    .legend {
+      margin-top: 14px;
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-size: 13px;
+      color: #bfcdbb;
+    }
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .swatch {
+      width: 14px;
+      height: 14px;
+      border-radius: 4px;
+      display: inline-block;
+    }
+    @media (max-width: 640px) {
+      .panel { padding: 18px; }
+      h1 { font-size: 24px; }
+      .controls, .meta { font-size: 13px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <div class="topbar">
+      <h1>坦克大战</h1>
+      <div class="meta">
+        <span>敌军：<strong id="enemyCount">0</strong></span>
+        <span>生命：<strong id="lives">0</strong></span>
+        <span>状态：<strong id="phase">未开始</strong></span>
+      </div>
+    </div>
+
+    <p class="controls">
+      操作：WASD 或方向键移动，空格发射。消灭全部敌军获胜，被敌方子弹击中则损失生命，生命归零则失败。
+    </p>
+
+    <div class="actions">
+      <button id="startButton">开始游戏</button>
+      <button id="restartButton" class="secondary">重新开始</button>
+    </div>
+
+    <div class="status" id="statusText">点击“开始游戏”进入战场。</div>
+    <canvas id="game" width="840" height="560"></canvas>
+
+    <div class="legend">
+      <span class="tag"><span class="swatch" style="background:#91e66b"></span>玩家坦克</span>
+      <span class="tag"><span class="swatch" style="background:#ff7a7a"></span>敌方坦克</span>
+      <span class="tag"><span class="swatch" style="background:#ffe082"></span>玩家子弹</span>
+      <span class="tag"><span class="swatch" style="background:#8fd3ff"></span>敌方子弹</span>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const enemyCountEl = document.getElementById('enemyCount');
+    const livesEl = document.getElementById('lives');
+    const phaseEl = document.getElementById('phase');
+    const statusTextEl = document.getElementById('statusText');
+    const startButton = document.getElementById('startButton');
+    const restartButton = document.getElementById('restartButton');
+
+    const world = {
+      width: canvas.width,
+      height: canvas.height
+    };
+
+    const keys = new Set();
+    const directions = ['up', 'down', 'left', 'right'];
+    let lastTime = 0;
+    let gameState = null;
+
+    function createTank(x, y, color, direction, isEnemy = false) {
+      return {
+        x,
+        y,
+        width: 34,
+        height: 34,
+        color,
+        direction,
+        speed: isEnemy ? 95 : 165,
+        bulletSpeed: isEnemy ? 240 : 360,
+        bulletCooldown: isEnemy ? 1.1 : 0.28,
+        bulletTimer: 0,
+        turnTimer: isEnemy ? randomRange(0.6, 1.5) : 0,
+        alive: true,
+        isEnemy
+      };
+    }
+
+    function resetGame() {
+      const player = createTank(world.width / 2 - 17, world.height - 72, '#91e66b', 'up', false);
+      const enemies = [
+        createTank(90, 80, '#ff7a7a', 'down', true),
+        createTank(world.width / 2 - 17, 80, '#ff7a7a', 'down', true),
+        createTank(world.width - 124, 80, '#ff7a7a', 'down', true),
+        createTank(220, 170, '#ff9b70', 'down', true),
+        createTank(world.width - 254, 170, '#ff9b70', 'down', true)
+      ];
+
+      gameState = {
+        running: false,
+        over: false,
+        playerLives: 3,
+        player,
+        enemies,
+        bullets: [],
+        message: '点击“开始游戏”进入战场。'
+      };
+      updateHud();
+      draw();
+    }
+
+    function randomRange(min, max) {
+      return Math.random() * (max - min) + min;
+    }
+
+    function updateHud() {
+      const enemyCount = gameState.enemies.filter(tank => tank.alive).length;
+      enemyCountEl.textContent = enemyCount;
+      livesEl.textContent = gameState.playerLives;
+      phaseEl.textContent = gameState.over ? '已结束' : gameState.running ? '战斗中' : '待命';
+      statusTextEl.textContent = gameState.message;
+    }
+
+    function startGame() {
+      if (!gameState) resetGame();
+      if (gameState.over) resetGame();
+      gameState.running = true;
+      gameState.message = '战斗开始，消灭全部敌军！';
+      updateHud();
+    }
+
+    function restartGame() {
+      resetGame();
+      gameState.running = true;
+      gameState.message = '新的战斗已经开始。';
+      updateHud();
+    }
+
+    function shoot(tank) {
+      if (!tank.alive || tank.bulletTimer > 0) return;
+      tank.bulletTimer = tank.bulletCooldown;
+      const bullet = {
+        x: tank.x + tank.width / 2,
+        y: tank.y + tank.height / 2,
+        radius: tank.isEnemy ? 4 : 5,
+        speed: tank.bulletSpeed,
+        direction: tank.direction,
+        fromEnemy: tank.isEnemy,
+        active: true
+      };
+      const offset = tank.width / 2 + 4;
+      if (bullet.direction === 'up') bullet.y -= offset;
+      if (bullet.direction === 'down') bullet.y += offset;
+      if (bullet.direction === 'left') bullet.x -= offset;
+      if (bullet.direction === 'right') bullet.x += offset;
+      gameState.bullets.push(bullet);
+    }
+
+    function updateTankPosition(tank, dt) {
+      const previousX = tank.x;
+      const previousY = tank.y;
+      if (tank.direction === 'up') tank.y -= tank.speed * dt;
+      if (tank.direction === 'down') tank.y += tank.speed * dt;
+      if (tank.direction === 'left') tank.x -= tank.speed * dt;
+      if (tank.direction === 'right') tank.x += tank.speed * dt;
+
+      tank.x = Math.max(8, Math.min(world.width - tank.width - 8, tank.x));
+      tank.y = Math.max(8, Math.min(world.height - tank.height - 8, tank.y));
+
+      const others = [gameState.player, ...gameState.enemies].filter(other => other !== tank && other.alive);
+      for (const other of others) {
+        if (rectsOverlap(tank, other)) {
+          tank.x = previousX;
+          tank.y = previousY;
+          return;
+        }
+      }
+    }
+
+    function rectsOverlap(a, b) {
+      return a.x < b.x + b.width &&
+             a.x + a.width > b.x &&
+             a.y < b.y + b.height &&
+             a.y + a.height > b.y;
+    }
+
+    function handlePlayer(dt) {
+      const player = gameState.player;
+      if (!player.alive) return;
+      let moved = false;
+      if (keys.has('arrowup') || keys.has('w')) {
+        player.direction = 'up';
+        updateTankPosition(player, dt);
+        moved = true;
+      } else if (keys.has('arrowdown') || keys.has('s')) {
+        player.direction = 'down';
+        updateTankPosition(player, dt);
+        moved = true;
+      } else if (keys.has('arrowleft') || keys.has('a')) {
+        player.direction = 'left';
+        updateTankPosition(player, dt);
+        moved = true;
+      } else if (keys.has('arrowright') || keys.has('d')) {
+        player.direction = 'right';
+        updateTankPosition(player, dt);
+        moved = true;
+      }
+      if ((keys.has(' ') || keys.has('space')) && player.bulletTimer <= 0) {
+        shoot(player);
+      }
+      if (!moved) {
+        player.x = Math.round(player.x * 1000) / 1000;
+      }
+    }
+
+    function handleEnemies(dt) {
+      const livingEnemies = gameState.enemies.filter(enemy => enemy.alive);
+      for (const enemy of livingEnemies) {
+        enemy.turnTimer -= dt;
+        if (enemy.turnTimer <= 0) {
+          enemy.direction = directions[Math.floor(Math.random() * directions.length)];
+          enemy.turnTimer = randomRange(0.7, 1.8);
+        }
+        updateTankPosition(enemy, dt);
+        const nearPlayerX = Math.abs(enemy.x - gameState.player.x) < 36;
+        const nearPlayerY = Math.abs(enemy.y - gameState.player.y) < 36;
+        if (nearPlayerX || nearPlayerY) {
+          if (nearPlayerX) enemy.direction = enemy.y < gameState.player.y ? 'down' : 'up';
+          if (nearPlayerY) enemy.direction = enemy.x < gameState.player.x ? 'right' : 'left';
+        }
+        if (enemy.bulletTimer <= 0 && Math.random() < 0.018) {
+          shoot(enemy);
+        }
+      }
+    }
+
+    function updateBullets(dt) {
+      for (const bullet of gameState.bullets) {
+        if (!bullet.active) continue;
+        if (bullet.direction === 'up') bullet.y -= bullet.speed * dt;
+        if (bullet.direction === 'down') bullet.y += bullet.speed * dt;
+        if (bullet.direction === 'left') bullet.x -= bullet.speed * dt;
+        if (bullet.direction === 'right') bullet.x += bullet.speed * dt;
+
+        if (bullet.x < 0 || bullet.x > world.width || bullet.y < 0 || bullet.y > world.height) {
+          bullet.active = false;
+          continue;
+        }
+
+        if (bullet.fromEnemy) {
+          if (gameState.player.alive && circleHitsTank(bullet, gameState.player)) {
+            bullet.active = false;
+            gameState.playerLives -= 1;
+            if (gameState.playerLives <= 0) {
+              gameState.player.alive = false;
+              finishGame(false);
+            } else {
+              gameState.message = `你被击中了，还剩 ${gameState.playerLives} 条生命。`;
+              respawnPlayer();
+            }
+            updateHud();
+          }
+        } else {
+          for (const enemy of gameState.enemies) {
+            if (enemy.alive && circleHitsTank(bullet, enemy)) {
+              bullet.active = false;
+              enemy.alive = false;
+              gameState.message = '敌军被击毁！';
+              if (gameState.enemies.every(tank => !tank.alive)) {
+                finishGame(true);
+              }
+              updateHud();
+              break;
+            }
+          }
+        }
+      }
+      gameState.bullets = gameState.bullets.filter(bullet => bullet.active);
+    }
+
+    function circleHitsTank(bullet, tank) {
+      return bullet.x + bullet.radius > tank.x &&
+             bullet.x - bullet.radius < tank.x + tank.width &&
+             bullet.y + bullet.radius > tank.y &&
+             bullet.y - bullet.radius < tank.y + tank.height;
+    }
+
+    function respawnPlayer() {
+      const player = gameState.player;
+      player.x = world.width / 2 - player.width / 2;
+      player.y = world.height - 72;
+      player.direction = 'up';
+      player.bulletTimer = 0.4;
+    }
+
+    function finishGame(playerWon) {
+      gameState.running = false;
+      gameState.over = true;
+      gameState.message = playerWon ? '你赢了，敌军已全部消灭！' : '战斗失败，再试一次。';
+      updateHud();
+    }
+
+    function tick(timestamp) {
+      if (!lastTime) lastTime = timestamp;
+      const dt = Math.min((timestamp - lastTime) / 1000, 0.032);
+      lastTime = timestamp;
+
+      if (gameState) {
+        for (const tank of [gameState.player, ...gameState.enemies]) {
+          if (tank && tank.alive && tank.bulletTimer > 0) {
+            tank.bulletTimer = Math.max(0, tank.bulletTimer - dt);
+          }
+        }
+
+        if (gameState.running && !gameState.over) {
+          handlePlayer(dt);
+          handleEnemies(dt);
+          updateBullets(dt);
+        }
+
+        draw();
+      }
+
+      requestAnimationFrame(tick);
+    }
+
+    function drawTank(tank) {
+      if (!tank.alive) return;
+      ctx.save();
+      ctx.translate(tank.x + tank.width / 2, tank.y + tank.height / 2);
+      const rotation = {
+        up: 0,
+        right: Math.PI / 2,
+        down: Math.PI,
+        left: -Math.PI / 2
+      }[tank.direction];
+      ctx.rotate(rotation);
+      ctx.fillStyle = tank.color;
+      ctx.fillRect(-17, -17, 12, 34);
+      ctx.fillRect(5, -17, 12, 34);
+      ctx.fillRect(-12, -11, 24, 22);
+      ctx.beginPath();
+      ctx.arc(0, 0, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(-3, -25, 6, 20);
+      ctx.restore();
+    }
+
+    function drawBullets() {
+      for (const bullet of gameState.bullets) {
+        ctx.fillStyle = bullet.fromEnemy ? '#8fd3ff' : '#ffe082';
+        ctx.beginPath();
+        ctx.arc(bullet.x, bullet.y, bullet.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function drawGrid() {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x <= world.width; x += 40) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, world.height);
+        ctx.stroke();
+      }
+      for (let y = 0; y <= world.height; y += 40) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(world.width, y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function draw() {
+      if (!gameState) return;
+      ctx.clearRect(0, 0, world.width, world.height);
+      ctx.fillStyle = '#24311f';
+      ctx.fillRect(0, 0, world.width, world.height);
+      drawGrid();
+      drawBullets();
+      drawTank(gameState.player);
+      for (const enemy of gameState.enemies) {
+        drawTank(enemy);
+      }
+      if (!gameState.running) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+        ctx.fillRect(0, 0, world.width, world.height);
+        ctx.fillStyle = '#f5f7ef';
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 34px Segoe UI';
+        ctx.fillText(gameState.over ? '战斗结束' : '坦克大战', world.width / 2, world.height / 2 - 18);
+        ctx.font = '18px Segoe UI';
+        ctx.fillStyle = '#dbe9d4';
+        ctx.fillText(gameState.message, world.width / 2, world.height / 2 + 22);
+        ctx.restore();
+      }
+    }
+
+    document.addEventListener('keydown', event => {
+      const key = event.key.toLowerCase();
+      if (["arrowup", "arrowdown", "arrowleft", "arrowright", " ", "space", "w", "a", "s", "d"].includes(key)) {
+        event.preventDefault();
+      }
+      keys.add(key);
+      if (key === 'enter' && !gameState.running) {
+        startGame();
+      }
+    });
+
+    document.addEventListener('keyup', event => {
+      keys.delete(event.key.toLowerCase());
+    });
+
+    startButton.addEventListener('click', startGame);
+    restartButton.addEventListener('click', restartGame);
+
+    resetGame();
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
